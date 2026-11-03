@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    {% include 'head.jinja' %}
+    <title>{{ title }}</title>
+  </head>
+  <body>
+    {% include 'navbar.jinja' %}
+        <main>
+            <div class="container text-center">
+                <div id="count" class="mt-5 mb-5">{% include 'digits.jinja' %}</div>
+                <form id="inc-form" method="post">
+                <input type="hidden" name="secret" value="69420">
+                <button type="submit" class="btn btn-primary">ヨーソロー</button>
+                </form>
+                <script src="/static/cornify.js"></script>
+                <script src="/static/app.js"></script>
+            </div>
+        </main>
+  </body>
+</html>
