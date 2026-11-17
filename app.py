@@ -1,16 +1,29 @@
 import datetime
 import hashlib
 import hmac
+import io
 import json
 import sqlite3
+import threading
 import xml.etree.ElementTree as ET
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Optional, ParamSpec, TypeVar
+from contextlib import closing
 
+import av
 from flask import Flask, render_template, request, redirect, url_for, abort
 from flask.typing import ResponseReturnValue
 from werkzeug.datastructures import WWWAuthenticate
+
+from inference_span_cleanup import CleanupResult, TimeSpan, optimize_spans
+from inference_classifier import Classifier
+
+import yt_dlp
+
+from labeler import label_sync
+
+ydl = yt_dlp.YoutubeDL()
 
 DATABASE_PATH = Path("database.db")
 
@@ -19,6 +32,8 @@ config = json.loads(Path("config.json").read_text(encoding="utf-8"))
 app.config["ADMIN_API_SECRET"] = config.get("auth_token")
 app.config["ADMIN_USERNAME"] = config.get("username")
 app.config["ADMIN_PASSWORD"] = config.get("password")
+
+classifier = Classifier("/Users/azhao/development/musiclassifier/artifacts/tcn-1000-128-expand4-faketrain2-epoch15-finetune-epoch2", "mps")
 
 P = ParamSpec("P")
 R = TypeVar("R", bound=ResponseReturnValue)
@@ -93,16 +108,71 @@ def require_admin_basic_auth(
 
     return authenticated_view
 
-def get_video(id: str) -> tuple[str, str]:
+def get_video(id: str) -> tuple[str, int, str]:
     with sqlite3.connect(DATABASE_PATH) as con:
         return con.execute(
             """
-            SELECT title, status
+            SELECT title, timestamp, name
             FROM videos
-            WHERE id = ?
+            LEFT JOIN channels
+            ON videos.channel_id = channels.id 
+            WHERE videos.id = ?
             """,
             (id,),
         ).fetchone()
+
+def insert_video(video_id: str) -> None:
+    with sqlite3.connect(DATABASE_PATH) as con:
+        con.execute(
+            """
+            INSERT INTO videos (id)
+            VALUES (?)
+            """,
+            (video_id,)
+        )
+    
+def save_downloaded_data(id: str, sanitized_info: dict[str, Any]) -> None:
+    with sqlite3.connect(DATABASE_PATH) as con:
+        con.execute(
+            """
+            UPDATE videos
+            SET downloaded = TRUE, channel_id = ?, title = ?, timestamp = ?
+            WHERE id = ?
+            """,
+            (sanitized_info["channel_id"],
+             sanitized_info["title"],
+             sanitized_info["timestamp"],
+             id)
+        )
+        con.execute(
+            """
+            INSERT INTO channels (id, name)
+            VALUES (?, ?)
+            ON CONFLICT DO UPDATE SET name = ?
+            """,
+            (sanitized_info["channel_id"], sanitized_info["channel"], sanitized_info["channel"])
+        )
+        con.execute(
+            """
+            INSERT INTO video_info (id, info)
+            VALUES (?, ?)
+            """,
+            (id, json.dumps(sanitized_info))
+        )
+
+def insert_segments(video_id: str, segments: list[tuple[TimeSpan, bytes, str]]):
+    query_str = """
+        INSERT INTO video_segments (video_id, start_seconds, end_seconds, title)
+        VALUES
+        """ + "\n".join(["(?, ?, ?, ?)"] * len(segments))
+    query_params = []
+    for segment in segments:
+        query_params.extend([video_id, segment[0].start_seconds, segment[0].end_seconds, segment[2]])
+    with sqlite3.connect(DATABASE_PATH) as con:
+        con.execute(
+            query_str,
+            query_params
+        )
 
 def get_video_segments(video_id: str) -> list[tuple[float, float, str, str]]:
     with sqlite3.connect(DATABASE_PATH) as con:
@@ -115,6 +185,108 @@ def get_video_segments(video_id: str) -> list[tuple[float, float, str, str]]:
             (video_id,),
         ).fetchall()
 
+def download_video(video_id: str) -> None:
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
+
+    ydl_opts = {
+        "format": "bestaudio[ext=m4a]/bestaudio/best", # TODO require the format mandatorily
+        "outtmpl": str(ytdl_output_path),
+        # TEMP FOR NOW
+        "js_runtimes": {
+            "node": {
+                "path": "/opt/homebrew/bin/node"
+            }
+        },
+        "remote_components": {"ejs:github"},
+        "writethumbnail": True,
+        "postprocessors": [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "m4a",
+            },
+            {
+                "key": "FFmpegMetadata",
+                "add_metadata": True,
+            },
+            {
+                "key": "EmbedThumbnail",
+            },
+        ],
+    }
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url)
+        sanitized_info = ydl.sanitize_info(info)
+        save_downloaded_data(video_id, sanitized_info)
+
+    
+    print("loading waveform")
+    waveform = classifier.load_audio(ytdl_output_path)
+    print("loaded waveform")
+    predictions = classifier.predict(
+        waveform
+    )
+    duration = waveform.numel() / classifier.sample_rate
+    print(
+        f"Loaded {duration:.3f}s at {classifier.sample_rate} Hz; "
+        f"generated {predictions.numel()} predictions "
+        f"({classifier.window_samples} samples each)."
+    )
+
+    duration = waveform.numel() / classifier.sample_rate
+    cleaned = optimize_spans(
+        predictions.numpy(),
+        classifier.music_id,
+        duration,
+        classifier.window_samples / classifier.sample_rate,
+    )
+
+    print(f"got the cleaned, result: {cleaned}")
+
+    print(f"Splitting m4a up in memory")
+
+    src = av.open(ytdl_output_path)
+    in_stream = src.streams.audio[0]
+
+    current_span = None
+    spans = list(cleaned.spans)
+    segment_start_dts = 0
+    split_audio: list[tuple[TimeSpan, bytes]] = []
+
+    for packet in src.demux(in_stream):
+        if packet.dts is None or packet.pts is None:
+            continue
+
+        # Original input timestamp, before rebasing.
+        t = float(packet.pts * packet.time_base)
+
+        # music span starts, create a new output buffer and stuff
+        if current_span is None and spans and t >= spans[0].start_seconds:
+            current_span = spans.pop(0)
+            buffer = io.BytesIO()
+            dst = av.open(buffer, "w", format="mp4")
+            out_stream = dst.add_stream_from_template(in_stream)
+            segment_start_dts = packet.dts
+        elif current_span is not None:
+            # music span ends
+            if t > current_span.end_seconds:
+                dst.close()
+                split_audio.append((current_span, buffer.getvalue()))
+                current_span = None
+            else:
+                # middle of span, mux it
+                packet.dts -= segment_start_dts
+                packet.pts -= segment_start_dts
+
+                packet.stream = out_stream
+                dst.mux(packet)
+        # current_span == None -> NOP
+    
+    labeled_segments = [
+        (*item, label)
+        for item, label in zip(split_audio, label_sync([audio_bytes for _, audio_bytes in split_audio]))
+    ]
+
 @app.route("/video/<string:id>", methods=["GET"])
 def video(id: str):
     video = get_video(id)
@@ -122,7 +294,30 @@ def video(id: str):
     return render_template(
         "video.jinja",
         title=video[0],
+        video_id=id,
+        segments=video_segments,
     )
+
+# We actually return the videos page or something here
+@app.route("/channel/<string:id>")
+def channel(id: str):
+    pass
+
+@app.route("/submit", methods=["POST"])
+def submit_post():
+    video_id = request.form["id"]
+    # TODO: sanitize characters in id maybe??
+    insert_video(video_id)
+    threading.Thread(
+        target=download_video,
+        args=(video_id,),
+        daemon=True
+    ).start()
+    return redirect(url_for("video", id=video_id))
+
+@app.route("/submit", methods=["GET"])
+def submit():
+    return render_template("submit.jinja")
 
 if __name__ == "__main__":
     app.run(debug=True, port=9172)

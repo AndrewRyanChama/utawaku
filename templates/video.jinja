@@ -6,16 +6,37 @@
   </head>
   <body>
     {% include 'navbar.jinja' %}
-        <main>
-            <div class="container text-center">
-                <div id="count" class="mt-5 mb-5">{% include 'digits.jinja' %}</div>
-                <form id="inc-form" method="post">
-                <input type="hidden" name="secret" value="69420">
-                <button type="submit" class="btn btn-primary">ヨーソロー</button>
-                </form>
-                <script src="/static/cornify.js"></script>
-                <script src="/static/app.js"></script>
-            </div>
-        </main>
+    <main>
+      <div class="container my-5">
+        <article>
+          <h1>{{ title }}</h1>
+          <iframe
+            id="youtube-player"
+            width="560" height="315" 
+            src="https://www.youtube.com/embed/{{video_id}}?enablejsapi=1"
+            allow="autoplay; encrypted-media">
+          </iframe>
+          <h2>Segments</h2>
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">Title</th>
+                <th scope="col">Start</th>
+                <th scope="col">End</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for segment in segments %}
+                <tr>
+                  <td>{{segment[2]}}</td>
+                  <td>{{segment[0]}}</td>
+                  <td>{{segment[1]}}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>  
+        </article>
+      </div>
+    </main>
   </body>
 </html>
