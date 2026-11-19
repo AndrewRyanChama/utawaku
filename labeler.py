@@ -2,11 +2,10 @@ import asyncio
 import base64
 from pathlib import Path
 import threading
-import time
+from typing import Awaitable
 from google import genai
-import sys
 
-from inference_span_cleanup import TimeSpan
+sem = asyncio.Semaphore(5)
 
 # Create the event loop
 loop = asyncio.new_event_loop()
@@ -22,30 +21,6 @@ thread.start()
 client = genai.Client(
 ).aio
 
-async def identify(p: Path):
-    print("creating interaction")
-    interaction_result = await client.interactions.create(
-        model="gemini-3.5-flash-lite",
-        generation_config={
-            'thinking_level': 'high',
-        },
-        response_modalities=['text'],
-        input=[
-            {
-                "type": "audio",
-                "data": base64.b64encode(p.read_bytes()).decode('utf-8'),
-                "mime_type": "audio/mp3"
-            },
-            {
-                "type": "text",
-                "text": "What song is this covering?  Give only the title, in the song's native language."
-            }
-        ],
-        tools=[{"type": "google_search"}],
-    )
-    print(interaction_result)
-    return interaction_result.output_text
-
 async def transcribe(b: bytes) -> str:
     print("creating transcription interaction")
     interaction_result = await client.interactions.create(
@@ -53,7 +28,7 @@ async def transcribe(b: bytes) -> str:
         generation_config={
             'thinking_level': 'minimal',
         },
-        response_modalities=['text'],
+        #response_modalities=['text'],
         input=[
             {
                 "type": "audio",
@@ -69,14 +44,14 @@ async def transcribe(b: bytes) -> str:
     print(interaction_result)
     return interaction_result.output_text
 
-async def identify_lyrics(lyrics: str):
+async def identify_lyrics(lyrics: str) -> str:
     print("creating identify interaction")
     interaction_result = await client.interactions.create(
         model="gemini-3.8-flash",
         generation_config={
             'thinking_level': 'low',
         },
-        response_modalities=['text'],
+        #response_modalities=['text'],
         input=[
             {
                 "type": "text",
@@ -87,7 +62,7 @@ async def identify_lyrics(lyrics: str):
         tools=[{"type": "google_search"}],
     )
     print(interaction_result)
-    return interaction_result.output_text
+    return interaction_result.output_text or ""
 
 def read_music_spans(path: Path) -> list[tuple[float, float]]:
     """Read annotations, retaining only spans whose label is ``music``."""
@@ -112,11 +87,16 @@ def read_music_spans(path: Path) -> list[tuple[float, float]]:
             music_spans.append((start_seconds, end_seconds))
     return music_spans
 
-async def label(audios: list[bytes]):
-    results: list[str] = []
-    for audio in audios:
+async def label_audio(audio: bytes):
+    async with sem:
         lyrics = await transcribe(audio)
-        results.append(await identify_lyrics(lyrics))
+        return await identify_lyrics(lyrics)
+
+async def label(audios: list[bytes]):
+    result_awaitables: list[Awaitable[str]] = [
+        label_audio(audio) for audio in audios
+    ]
+    results: list[str] = await asyncio.gather(*result_awaitables)
     print(results)
 
     return results

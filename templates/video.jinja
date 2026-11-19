@@ -3,6 +3,21 @@
   <head>
     {% include 'head.jinja' %}
     <title>{{ title }}</title>
+    <script>
+let player;
+
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player('youtube-player');
+}
+
+function jumpTo(seconds) {
+  if (!player) return;
+
+  player.seekTo(seconds, true);
+  player.playVideo();
+}
+    </script>
+    <script src="https://www.youtube.com/iframe_api"></script>
   </head>
   <body>
     {% include 'navbar.jinja' %}
@@ -16,6 +31,8 @@
             src="https://www.youtube.com/embed/{{video_id}}?enablejsapi=1"
             allow="autoplay; encrypted-media">
           </iframe>
+          <h3>{{ channel_name }}</h3>
+          <div><span data-epoch="{{timestamp}}">{{timestamp}}</span></div>
           <h2>Segments</h2>
           <table class="table">
             <thead>
@@ -29,8 +46,8 @@
               {% for segment in segments %}
                 <tr>
                   <td>{{segment[2]}}</td>
-                  <td>{{segment[0]}}</td>
-                  <td>{{segment[1]}}</td>
+                  <td><a href="#" onclick="jumpTo({{segment[0]}}); return false;">{{segment[4]}}</a></td>
+                  <td><a href="#" onclick="jumpTo({{segment[1]}}); return false;">{{segment[5]}}</a></td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -39,4 +56,5 @@
       </div>
     </main>
   </body>
+  <script src="{{ url_for('static', filename='timeconvert.js') }}"></script>
 </html>

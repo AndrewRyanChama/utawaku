@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    {% include 'head.jinja' %}
+    <title>{{ title }}</title>
+  </head>
+  <body>
+    {% include 'navbar.jinja' %}
+    <main>
+      <div class="container my-5">
+        <article>
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">Title</th>
+                <th scope="col">Channel</th>
+                <th scope="col">Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for video in videos %}
+                <tr>
+                  <td><a href="{{url_for('video', id=video[0])}}">{{video[1]}}</a></td>
+                  <td><a href="#">{{video[3]}}</a></td>
+                  <td><span data-epoch="{{video[2]}}">{{video[2]}}</span></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>  
+        </article>
+      </div>
+    </main>
+  </body>
+  <script src="{{ url_for('static', filename='timeconvert.js') }}"></script>
+</html>

@@ -1,8 +1,8 @@
 from pathlib import Path
 
-import soundfile as sf
 import torch
 import torch.nn.functional as F
+import torchaudio
 import torchaudio.functional as audio_functional
 from transformers import AutoModel, PreTrainedModel
 
@@ -10,20 +10,19 @@ EPSILON = 1e-12
 MUSIC_LABEL = "music"
 
 def load_audio(path: Path, sample_rate: int) -> torch.Tensor:
-    samples, source_rate = sf.read(
-        path,
-        dtype="float32",
-        always_2d=True,
-    )
-    waveform = torch.from_numpy(samples).mean(dim=1)
+    samples, source_rate = torchaudio.load(path)
+    waveform = samples.mean(dim=0)
+
     if not waveform.numel():
         raise ValueError(f"{path} contains no audio samples")
+
     if source_rate != sample_rate:
         waveform = audio_functional.resample(
             waveform.unsqueeze(0),
             source_rate,
             sample_rate,
         ).squeeze(0)
+
     return waveform.contiguous()
 
 
