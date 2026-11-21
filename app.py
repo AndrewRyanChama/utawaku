@@ -159,7 +159,7 @@ def save_downloaded_data(id: str, sanitized_info: dict[str, Any]) -> None:
             (
                 sanitized_info["channel_id"],
                 sanitized_info["title"],
-                sanitized_info["timestamp"],
+                sanitized_info["release_timestamp"],
                 id,
             ),
         )
@@ -333,7 +333,7 @@ def download_video(video_id: str) -> None:
             split_audio, label_sync([audio_bytes for _, audio_bytes in split_audio])
         )
     ]
-    insert_segments(video_id, labeled_segments, sanitized_info["timestamp"])
+    insert_segments(video_id, labeled_segments, sanitized_info["release_timestamp"])
 
 
 @app.route("/video/<string:id>", methods=["GET"])
