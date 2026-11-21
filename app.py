@@ -231,14 +231,26 @@ def download_video(video_id: str) -> None:
     url = f"https://www.youtube.com/watch?v={video_id}"
     ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
 
+    def match_filter(info, *, incomplete=False):
+        if incomplete:
+            return
+        if info["live_status"] not in {"post_live", "was_live"}:
+            return "Not a finished livestream"
+        title = info["title"].lower()
+        if not any(s in title for s in ("歌", "カラオケ", "からおけ", "karaoke", "utawaku")):
+            return "Likely not a karaoke stream"
+        return None
+
     ydl_opts = {
-        "format": "bestaudio[ext=m4a]/bestaudio/best",  # TODO require the format mandatorily
+        "format": "bestaudio[ext=m4a]",
         "outtmpl": str(ytdl_output_path),
         # TEMP FOR NOW
         "js_runtimes": {"node": {"path": "/opt/homebrew/bin/node"}},
         "remote_components": {"ejs:github"},
         "writethumbnail": True,
         "verbose": True,
+        "match_filter": match_filter,
+        "break_on_reject": True,
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
@@ -363,7 +375,7 @@ def video(id: str):
 def channels():
     pass
 
-
+@app.route("/")
 @app.route("/videos")
 def videos():
     videos = get_videos()
