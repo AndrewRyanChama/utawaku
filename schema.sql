@@ -7,6 +7,8 @@ CREATE TABLE videos (
     timestamp INTEGER -- upload timestamp
 );
 
+CREATE INDEX videos_channel_id_timestamp on video_segments(channel_id, timestamp);
+
 CREATE TABLE video_segments (
     id INTEGER PRIMARY KEY,
     video_id TEXT REFERENCES videos(id),
@@ -18,6 +20,7 @@ CREATE TABLE video_segments (
 );
 
 CREATE INDEX video_segments_video_id on video_segments(video_id);
+CREATE INDEX video_segments_title_timestamp on video_segments(title COLLATE NOCASE, timestamp);
 
 CREATE TABLE channels (
     id TEXT PRIMARY KEY,

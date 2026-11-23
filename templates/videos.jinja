@@ -21,7 +21,7 @@
               {% for video in videos %}
                 <tr>
                   <td><a href="{{url_for('video', id=video[0])}}">{{video[1]}}</a></td>
-                  <td><a href="#">{{video[3]}}</a></td>
+                  <td><a href="{{url_for('segments', channel_id=video[4])}}">{{video[3]}}</a></td>
                   <td><span data-epoch="{{video[2]}}">{{video[2]}}</span></td>
                 </tr>
               {% endfor %}
@@ -30,6 +30,6 @@
         </article>
       </div>
     </main>
+    <script src="{{ url_for('static', filename='timeconvert.js') }}"></script>
   </body>
-  <script src="{{ url_for('static', filename='timeconvert.js') }}"></script>
 </html>

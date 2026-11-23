@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, ParamSpec, TypeVar
+from typing import Any, Callable, Optional, ParamSpec, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
 import av
@@ -123,11 +123,11 @@ def get_video(id: str) -> tuple[str, int, str]:
 
 
 # TODO videos for channel
-def get_videos() -> list[tuple[str, str, int, str]]:
+def get_videos() -> list[tuple[str, str, int, str, str]]:
     with sqlite3.connect(DATABASE_PATH) as con:
         return con.execute(
             """
-            SELECT videos.id, title, timestamp, name
+            SELECT videos.id, title, timestamp, name, channels.id
             FROM videos
             LEFT JOIN channels
             ON videos.channel_id = channels.id 
@@ -214,7 +214,6 @@ def insert_segments(
             (video_id,),
         )
 
-
 def get_video_segments(video_id: str) -> list[tuple[float, float, str, str]]:
     with sqlite3.connect(DATABASE_PATH) as con:
         return con.execute(
@@ -222,10 +221,62 @@ def get_video_segments(video_id: str) -> list[tuple[float, float, str, str]]:
             SELECT start_seconds, end_seconds, title, artist
             FROM video_segments
             WHERE video_id = ?
+            ORDER BY start_seconds ASC
             """,
             (video_id,),
         ).fetchall()
 
+def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[str, str, str, int, str]]:
+    conditions: list[str] = []
+    condition_values: list[str] = []
+    if channel_id is not None:
+        conditions.append("channels.id = ?")
+        condition_values.append(channel_id)
+    if title is not None:
+        conditions.append("video_segments.title = ? COLLATE NOCASE")
+        condition_values.append(title)
+
+    if channel_id is not None:
+        with sqlite3.connect(DATABASE_PATH) as con:
+            # QUERY PLAN: find all the videos from the channel in sorted order, then pull the tracks and filter
+            return con.execute(
+                f"""
+                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id
+                FROM video_segments
+                JOIN videos ON video_segments.video_id = videos.id
+                JOIN channels on videos.channel_id = channels.id
+                WHERE {' AND '.join(conditions)}
+                ORDER BY videos.timestamp DESC, videos.id, start_seconds ASC
+                """,
+                condition_values,
+            ).fetchall()
+    elif title is not None:
+        with sqlite3.connect(DATABASE_PATH) as con:
+            # QUERY PLAN: Find all the tracks with the title and scan by timestamp and filter
+            return con.execute(
+                f"""
+                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id
+                FROM video_segments
+                JOIN videos ON video_segments.video_id = videos.id
+                JOIN channels on videos.channel_id = channels.id
+                WHERE {' AND '.join(conditions)}
+                ORDER BY video_segments.timestamp DESC, videos.id, start_seconds ASC
+                """,
+                condition_values,
+            ).fetchall()
+    else:
+        with sqlite3.connect(DATABASE_PATH) as con:
+            # QUERY PLAN: scan videos by timestamp then pull tracks
+            return con.execute(
+                f"""
+                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id
+                FROM video_segments
+                JOIN videos ON video_segments.video_id = videos.id
+                JOIN channels on videos.channel_id = channels.id
+                ORDER BY videos.timestamp DESC, videos.id, start_seconds ASC
+                """,
+                condition_values,
+            ).fetchall()
 
 def download_video(video_id: str) -> None:
     url = f"https://www.youtube.com/watch?v={video_id}"
@@ -373,6 +424,7 @@ def video(id: str):
 
 @app.route("/channels")
 def channels():
+    # idk if we want to have a place to browse the videos of a channel, is it worth?
     pass
 
 @app.route("/")
@@ -394,8 +446,9 @@ def videos():
 
 
 @app.route("/tracks")
-def tracks():
-    pass
+def segments():
+    segments = get_segments(request.args.get("title"), request.args.get("channel"))
+    return render_template("segments.jinja", segments=segments)
 
 
 @app.route("/submit", methods=["POST"])
@@ -421,6 +474,16 @@ def submit_post():
 def submit():
     return render_template("submit.jinja")
 
+def utility_processor() -> dict[str, Callable[..., str]]:
+    def patch_query(
+        **new_params: str,
+    ) -> str:
+        args = request.args.to_dict()
+        args.update(new_params)
+
+        return url_for(request.endpoint, **args)
+
+    return {"patch_query": patch_query}
 
 if __name__ == "__main__":
     app.run(debug=True, port=9172)

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    {% include 'head.jinja' %}
+    <title>Browse Tracks</title>
+  </head>
+  <body>
+    {% include 'navbar.jinja' %}
+    <main>
+      <div class="container my-5">
+        <article>
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">Title</th>
+                <th scope="col">Stream Title</th>
+                <th scope="col">Channel</th>
+                <th scope="col">Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for segment in segments %}
+                <tr>
+                  <td><a href={{ url_for('segments', title=segment[0], channel=request.args.get('channel')) }}>{{segment[0] | truncate(50)}}</a></td>
+                  <td>{{segment[1]}}</td>
+                  <td><a href={{ url_for('segments', title=request.args.get('title'), channel=segment[4]) }}>{{segment[2]}}</a></td>
+                  <td><span data-epoch="{{segment[3]}}">{{segment[3]}}</span></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>  
+        </article>
+      </div>
+    </main>
+    <script src="{{ url_for('static', filename='timeconvert.js') }}"></script>
+  </body>
+</html>

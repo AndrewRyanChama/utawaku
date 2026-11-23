@@ -45,7 +45,7 @@ function jumpTo(seconds) {
             <tbody>
               {% for segment in segments %}
                 <tr>
-                  <td>{{segment[2]}}</td>
+                  <td><a href="{{url_for('segments', title=segment[2])}}">{{segment[2] | truncate(50)}}</a></td>
                   <td><a href="#" onclick="jumpTo({{segment[0]}}); return false;">{{segment[4]}}</a></td>
                   <td><a href="#" onclick="jumpTo({{segment[1]}}); return false;">{{segment[5]}}</a></td>
                 </tr>
@@ -55,6 +55,6 @@ function jumpTo(seconds) {
         </article>
       </div>
     </main>
+    <script src="{{ url_for('static', filename='timeconvert.js') }}"></script>
   </body>
-  <script src="{{ url_for('static', filename='timeconvert.js') }}"></script>
 </html>
