@@ -9,11 +9,17 @@
     <main>
       <div class="container my-5">
         <article>
+          <div class="col-12 col-lg-8 mx-auto" id="video-box" hidden>
+            <div class="ratio ratio-16x9">
+              <div id="main-video"></div>
+            </div>
+          </div>
           <table class="table">
             <thead>
               <tr>
-                <th scope="col">Stream</th>
+                <th></th>
                 <th scope="col">Title</th>
+                <th scope="col">Stream</th>
                 <th scope="col">Channel</th>
                 <th scope="col">Date</th>
               </tr>
@@ -21,8 +27,15 @@
             <tbody>
               {% for segment in segments %}
                 <tr>
-                  <td><a href={{ url_for('video', id=segment[5]) }}>{{segment[1]}}</a></td>
+                  <td>
+                    <div onclick="play({{ segment[5] | tojson | forceescape }}, {{ segment[6] | tojson | forceescape }})">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-play" viewBox="0 0 16 16">
+                        <path d="M10.804 8 5 4.633v6.734zm.792-.696a.802.802 0 0 1 0 1.392l-6.363 3.692C4.713 12.69 4 12.345 4 11.692V4.308c0-.653.713-.998 1.233-.696z"/>
+                      </svg>
+                    </div>
+                  </td>
                   <td><a href={{ url_for('segments', title=segment[0], channel=request.args.get('channel')) }}>{{segment[0] | truncate(50)}}</a></td>
+                  <td><a href={{ url_for('video', id=segment[5]) }}>{{segment[1] | truncate(50)}}</a></td>
                   <td><a href={{ url_for('segments', title=request.args.get('title'), channel=segment[4]) }}>{{segment[2]}}</a></td>
                   <td><span data-epoch="{{segment[3]}}">{{segment[3]}}</span></td>
                 </tr>
@@ -32,6 +45,36 @@
         </article>
       </div>
     </main>
+    <script src="https://www.youtube.com/iframe_api"></script>
+    <script type="text/javascript">
+let player;
+function play(videoId, startSeconds) {
+  if (!player) {
+    document.getElementById("video-box").hidden = false;
+    player = new YT.Player('main-video', {
+      playerVars: {
+        autoplay: 1,
+        rel: 0
+      },
+      events: {
+        onReady: (event) => {
+          // Accepts floats like 12.5 or 30.75!
+          event.target.loadVideoById({
+            videoId: videoId,
+            startSeconds: startSeconds
+          });
+        },
+      }
+    });
+  } else {
+    // Player already exists: swap to the new video/timestamp immediately
+    player.loadVideoById({
+      videoId: videoId,
+      startSeconds: startSeconds
+    });
+  }
+}
+    </script>
     <script src="{{ url_for('static', filename='timeconvert.js') }}"></script>
   </body>
 </html>

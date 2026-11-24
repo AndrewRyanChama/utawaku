@@ -25,12 +25,15 @@ function jumpTo(seconds) {
       <div class="container my-5">
         <article>
           <h1>{{ title }}</h1>
-          <iframe
-            id="youtube-player"
-            width="560" height="315" 
-            src="https://www.youtube.com/embed/{{video_id}}?enablejsapi=1"
-            allow="autoplay; encrypted-media">
-          </iframe>
+          <div class="col-12 col-lg-8 mx-auto">
+            <div class="ratio ratio-16x9">
+              <iframe
+                id="youtube-player"
+                src="https://www.youtube.com/embed/{{video_id}}?enablejsapi=1"
+                allow="autoplay; encrypted-media">
+              </iframe>
+            </div>
+          </div>
           <h3>{{ channel_name }}</h3>
           <div><span data-epoch="{{timestamp}}">{{timestamp}}</span></div>
           <h2>Segments</h2>

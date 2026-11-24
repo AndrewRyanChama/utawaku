@@ -226,7 +226,7 @@ def get_video_segments(video_id: str) -> list[tuple[float, float, str, str]]:
             (video_id,),
         ).fetchall()
 
-def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[str, str, str, int, str, str]]:
+def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[str, str, str, int, str, str, float]]:
     conditions: list[str] = []
     condition_values: list[str] = []
     if channel_id is not None:
@@ -241,7 +241,7 @@ def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[
             # QUERY PLAN: find all the videos from the channel in sorted order, then pull the tracks and filter
             return con.execute(
                 f"""
-                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id, videos.id
+                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id, videos.id, video_segments.start_seconds
                 FROM video_segments
                 JOIN videos ON video_segments.video_id = videos.id
                 JOIN channels on videos.channel_id = channels.id
@@ -255,7 +255,7 @@ def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[
             # QUERY PLAN: Find all the tracks with the title and scan by timestamp and filter
             return con.execute(
                 f"""
-                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id, videos.id
+                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id, videos.id, video_segments.start_seconds
                 FROM video_segments
                 JOIN videos ON video_segments.video_id = videos.id
                 JOIN channels on videos.channel_id = channels.id
@@ -269,7 +269,7 @@ def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[
             # QUERY PLAN: scan videos by timestamp then pull tracks
             return con.execute(
                 f"""
-                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id, videos.id
+                SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id, videos.id, video_segments.start_seconds
                 FROM video_segments
                 JOIN videos ON video_segments.video_id = videos.id
                 JOIN channels on videos.channel_id = channels.id
