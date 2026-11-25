@@ -328,6 +328,7 @@ def search_titles(title: str) -> Optional[tuple[str]]:
 def download_video(video_id: str) -> None:
     url = f"https://www.youtube.com/watch?v={video_id}"
     ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
+    release_timestamp: int = 0
 
     existing_video = get_video(video_id)
     if existing_video is None or existing_video[3] == 0:
@@ -374,6 +375,9 @@ def download_video(video_id: str) -> None:
             info = ydl.extract_info(url)
             sanitized_info = ydl.sanitize_info(info)
             save_downloaded_data(video_id, sanitized_info)
+            release_timestamp = sanitized_info["release_timestamp"]
+    else:
+        release_timestamp = existing_video[1]
 
     # TODO: check for segmentation status in db and skip
     print("loading waveform")
@@ -449,7 +453,7 @@ def download_video(video_id: str) -> None:
             split_audio, label_sync([audio_bytes for _, audio_bytes in split_audio])
         )
     ]
-    insert_segments(video_id, labeled_segments, sanitized_info["release_timestamp"])
+    insert_segments(video_id, labeled_segments, release_timestamp)
 
 
 @app.route("/video/<string:id>", methods=["GET"])
