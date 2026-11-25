@@ -5,6 +5,7 @@ import sqlite3
 import threading
 from functools import wraps
 from pathlib import Path
+import time
 from typing import Any, Callable, Optional, ParamSpec, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
@@ -108,11 +109,11 @@ def require_admin_basic_auth(
     return authenticated_view
 
 
-def get_video(id: str) -> tuple[str, int, str]:
+def get_video(id: str) -> Optional[tuple[str, int, str, int]]:
     with sqlite3.connect(DATABASE_PATH) as con:
         return con.execute(
             """
-            SELECT title, timestamp, name
+            SELECT title, timestamp, name, downloaded
             FROM videos
             LEFT JOIN channels
             ON videos.channel_id = channels.id 
@@ -325,51 +326,53 @@ def search_titles(title: str) -> Optional[tuple[str]]:
 
 
 def download_video(video_id: str) -> None:
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
+    existing_video = get_video(video_id)
+    if existing_video is None or existing_video[3] == 0:
+        url = f"https://www.youtube.com/watch?v={video_id}"
+        ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
 
-    def match_filter(info, *, incomplete=False):
-        if incomplete:
-            return
-        if info["live_status"] not in {"post_live", "was_live"}:
-            return "Not a finished livestream"
-        title = info["title"].lower()
-        if not any(
-            s in title for s in ("歌", "カラオケ", "からおけ", "karaoke", "utawaku")
-        ):
-            return "Likely not a karaoke stream"
-        return None
+        def match_filter(info, *, incomplete=False):
+            if incomplete:
+                return
+            if info["live_status"] not in {"post_live", "was_live"}:
+                return "Not a finished livestream"
+            title = info["title"].lower()
+            if not any(
+                s in title for s in ("歌", "カラオケ", "からおけ", "karaoke", "utawaku")
+            ):
+                return "Likely not a karaoke stream"
+            return None
 
-    ydl_opts = {
-        "format": "bestaudio[ext=m4a]",
-        "outtmpl": str(ytdl_output_path),
-        # TEMP FOR NOW
-        "js_runtimes": {"node": {"path": "/opt/homebrew/bin/node"}},
-        "remote_components": {"ejs:github"},
-        "writethumbnail": True,
-        "verbose": True,
-        "match_filter": match_filter,
-        "break_on_reject": True,
-        "cookiesfrombrowser": ("firefox",),
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "m4a",
-            },
-            {
-                "key": "FFmpegMetadata",
-                "add_metadata": True,
-                "add_chapters": False,
-            },
-            {
-                "key": "EmbedThumbnail",
-            },
-        ],
-    }
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url)
-        sanitized_info = ydl.sanitize_info(info)
-        save_downloaded_data(video_id, sanitized_info)
+        ydl_opts = {
+            "format": "bestaudio[ext=m4a]",
+            "outtmpl": str(ytdl_output_path),
+            # TEMP FOR NOW
+            "js_runtimes": {"node": {"path": "/opt/homebrew/bin/node"}},
+            "remote_components": {"ejs:github"},
+            "writethumbnail": True,
+            "verbose": True,
+            "match_filter": match_filter,
+            "break_on_reject": True,
+            "cookiesfrombrowser": ("firefox",),
+            "postprocessors": [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "m4a",
+                },
+                {
+                    "key": "FFmpegMetadata",
+                    "add_metadata": True,
+                    "add_chapters": False,
+                },
+                {
+                    "key": "EmbedThumbnail",
+                },
+            ],
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url)
+            sanitized_info = ydl.sanitize_info(info)
+            save_downloaded_data(video_id, sanitized_info)
 
     # TODO: check for segmentation status in db and skip
     print("loading waveform")
@@ -451,7 +454,14 @@ def download_video(video_id: str) -> None:
 @app.route("/video/<string:id>", methods=["GET"])
 def video(id: str):
     video = get_video(id)
+    if video is None:
+        return "404", 404
     video_segments = get_video_segments(id)
+
+    comment: list[str] = []
+    for segment in video_segments:
+        formatted_timestamp = time.strftime("%H:%M:%S", time.gmtime(segment[0]))
+        comment.append(f"{formatted_timestamp} {segment[2]}")
 
     def format_time(total_seconds: float):
         minutes, seconds = divmod(total_seconds, 60)
@@ -468,6 +478,7 @@ def video(id: str):
         channel_name=video[2],
         video_id=id,
         segments=formatted_segments,
+        comment="\n".join(comment)
     )
 
 
