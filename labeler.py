@@ -1,9 +1,21 @@
 import asyncio
 import base64
+import json
 from pathlib import Path
 import threading
 from typing import Awaitable
 from google import genai
+from openai import AsyncOpenAI, DefaultAioHttpClient
+from openai.types.shared_params import Reasoning
+from openai.types.responses import (
+    ResponseCompletedEvent,
+    ResponseInputParam,
+    ResponseOutputItemDoneEvent,
+    ResponseOutputMessage,
+    ResponseOutputText,
+    ResponseReasoningSummaryTextDeltaEvent,
+    ResponseTextDeltaEvent,
+)
 
 sem = asyncio.Semaphore(5)
 
@@ -55,7 +67,7 @@ async def identify_lyrics(lyrics: str) -> str:
         input=[
             {
                 "type": "text",
-                "text": f"What song song are these lyrics from? Be aware there may be transcription errors. Give only the title, in the song's native language. {lyrics}"
+                "text": f"What song are these lyrics from? Be aware there may be transcription errors. Give only the title, in the song's native language. {lyrics}"
             }
         ],
         #service_tier="flex",
@@ -63,6 +75,55 @@ async def identify_lyrics(lyrics: str) -> str:
     )
     print(interaction_result)
     return interaction_result.output_text or ""
+
+async def identify_lyrics_oai(lyrics: str) -> str:
+    print("starting oai identification call")
+    auth_json = json.loads(Path("~/.codex/auth.json").expanduser().read_text())
+    async with AsyncOpenAI(
+        api_key=auth_json["tokens"]["access_token"],
+        http_client=DefaultAioHttpClient(),
+        base_url="https://chatgpt.com/backend-api/codex",
+    ) as client:
+        chat_history: ResponseInputParam = [
+            {
+                "role": "user",
+                "content": f"What song are these lyrics from? Be aware there may be transcription errors. Give only the title, in the song's native language. {lyrics}"
+            }
+        ]
+
+        stream = await client.responses.create(
+            model="gpt-6.2-sol",
+            instructions="You are a helpful assistant.",
+            input=chat_history,
+            store=False,
+            stream=True,
+            tools=[
+                {"type": "web_search"}
+            ],
+            tool_choice="auto",
+            reasoning=Reasoning(
+                summary="detailed",
+                effort="high"
+            ),
+        )
+        print("Assistant: ", end="", flush=True)
+        async for event in stream:
+            if isinstance(event, ResponseTextDeltaEvent):
+                print(event.delta, end="", flush=True)
+            elif isinstance(event, ResponseOutputItemDoneEvent):
+                item = event.item
+                if isinstance(item, ResponseOutputMessage):
+                    assistant_text = "".join(
+                        content.text
+                        for content in item.content
+                        if isinstance(content, ResponseOutputText)
+                    )
+                    return assistant_text
+            elif isinstance(event, ResponseReasoningSummaryTextDeltaEvent):
+                print(event.delta, end="", flush=True)
+            else:
+                print("other oai event: ", event)
+        return ""
 
 def read_music_spans(path: Path) -> list[tuple[float, float]]:
     """Read annotations, retaining only spans whose label is ``music``."""
@@ -90,7 +151,14 @@ def read_music_spans(path: Path) -> list[tuple[float, float]]:
 async def label_audio(audio: bytes):
     async with sem:
         lyrics = await transcribe(audio)
-        return await identify_lyrics(lyrics)
+        # add a single retry chance
+        if lyrics == '':
+            lyrics = await transcribe(audio)
+        # oai_song, gemini_song = await asyncio.gather(identify_lyrics_oai(lyrics), identify_lyrics(lyrics))
+        # if oai_song != gemini_song:
+        #    print(f"oai/gemini disagreement. oai: {oai_song}, gemini: {gemini_song}, lyrics: {lyrics}")
+        # return oai_song
+        return await identify_lyrics_oai(lyrics)
 
 async def label(audios: list[bytes]):
     result_awaitables: list[Awaitable[str]] = [
