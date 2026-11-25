@@ -326,10 +326,11 @@ def search_titles(title: str) -> Optional[tuple[str]]:
 
 
 def download_video(video_id: str) -> None:
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
+
     existing_video = get_video(video_id)
     if existing_video is None or existing_video[3] == 0:
-        url = f"https://www.youtube.com/watch?v={video_id}"
-        ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
 
         def match_filter(info, *, incomplete=False):
             if incomplete:
