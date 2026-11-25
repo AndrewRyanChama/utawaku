@@ -214,6 +214,7 @@ def insert_segments(
             (video_id,),
         )
 
+
 def get_video_segments(video_id: str) -> list[tuple[float, float, str, str]]:
     with sqlite3.connect(DATABASE_PATH) as con:
         return con.execute(
@@ -226,7 +227,10 @@ def get_video_segments(video_id: str) -> list[tuple[float, float, str, str]]:
             (video_id,),
         ).fetchall()
 
-def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[str, str, str, int, str, str, float]]:
+
+def get_segments(
+    title: Optional[str], channel_id: Optional[str]
+) -> list[tuple[str, str, str, int, str, str, float]]:
     conditions: list[str] = []
     condition_values: list[str] = []
     if channel_id is not None:
@@ -278,11 +282,15 @@ def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[
                 condition_values,
             ).fetchall()
 
-LIKE_ESCAPE = str.maketrans({
-    "!": "!!",
-    "%": "!%",
-    "_": "!_",
-})
+
+LIKE_ESCAPE = str.maketrans(
+    {
+        "!": "!!",
+        "%": "!%",
+        "_": "!_",
+    }
+)
+
 
 def search_channels(channel_name: str) -> Optional[tuple[str]]:
     if not channel_name or "\x00" in channel_name:
@@ -296,14 +304,9 @@ def search_channels(channel_name: str) -> Optional[tuple[str]]:
             WHERE name LIKE ? ESCAPE '!'
             LIMIT 1
             """,
-            (f"{prefix}%",)
+            (f"{prefix}%",),
         ).fetchone()
 
-LIKE_ESCAPE = str.maketrans({
-    "!": "!!",
-    "%": "!%",
-    "_": "!_",
-})
 
 def search_titles(title: str) -> Optional[tuple[str]]:
     if not title or "\x00" in title:
@@ -317,8 +320,9 @@ def search_titles(title: str) -> Optional[tuple[str]]:
             WHERE title LIKE ? ESCAPE '!'
             LIMIT 1
             """,
-            (f"{prefix}%",)
+            (f"{prefix}%",),
         ).fetchone()
+
 
 def download_video(video_id: str) -> None:
     url = f"https://www.youtube.com/watch?v={video_id}"
@@ -330,7 +334,9 @@ def download_video(video_id: str) -> None:
         if info["live_status"] not in {"post_live", "was_live"}:
             return "Not a finished livestream"
         title = info["title"].lower()
-        if not any(s in title for s in ("歌", "カラオケ", "からおけ", "karaoke", "utawaku")):
+        if not any(
+            s in title for s in ("歌", "カラオケ", "からおけ", "karaoke", "utawaku")
+        ):
             return "Likely not a karaoke stream"
         return None
 
@@ -470,6 +476,7 @@ def channels():
     # idk if we want to have a place to browse the videos of a channel, is it worth?
     pass
 
+
 @app.route("/")
 @app.route("/videos")
 def videos():
@@ -517,6 +524,7 @@ def submit_post():
 def submit():
     return render_template("submit.jinja")
 
+
 @app.route("/search", methods=["GET"])
 def search():
     query = request.args.get("query")
@@ -541,6 +549,7 @@ def utility_processor() -> dict[str, Callable[..., str]]:
         return url_for(request.endpoint, **args)
 
     return {"patch_query": patch_query}
+
 
 if __name__ == "__main__":
     app.run(debug=True, port=9172)
