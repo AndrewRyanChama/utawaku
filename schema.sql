@@ -27,6 +27,8 @@ CREATE TABLE channels (
     name TEXT
 );
 
+CREATE INDEX channels_name on channels(name COLLATE NOCASE);
+
 -- backup archive of the ytdl metadata, just in case
 CREATE TABLE video_info(
     id TEXT PRIMARY KEY,

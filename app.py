@@ -278,6 +278,48 @@ def get_segments(title: Optional[str], channel_id: Optional[str]) -> list[tuple[
                 condition_values,
             ).fetchall()
 
+LIKE_ESCAPE = str.maketrans({
+    "!": "!!",
+    "%": "!%",
+    "_": "!_",
+})
+
+def search_channels(channel_name: str) -> Optional[tuple[str]]:
+    if not channel_name or "\x00" in channel_name:
+        return None
+    prefix = channel_name.translate(LIKE_ESCAPE)
+    with sqlite3.connect(DATABASE_PATH) as con:
+        return con.execute(
+            """
+            SELECT id
+            FROM channels
+            WHERE name LIKE ? ESCAPE '!'
+            LIMIT 1
+            """,
+            (f"{prefix}%",)
+        ).fetchone()
+
+LIKE_ESCAPE = str.maketrans({
+    "!": "!!",
+    "%": "!%",
+    "_": "!_",
+})
+
+def search_titles(title: str) -> Optional[tuple[str]]:
+    if not title or "\x00" in title:
+        return None
+    prefix = title.translate(LIKE_ESCAPE)
+    with sqlite3.connect(DATABASE_PATH) as con:
+        return con.execute(
+            """
+            SELECT title
+            FROM video_segments
+            WHERE title LIKE ? ESCAPE '!'
+            LIMIT 1
+            """,
+            (f"{prefix}%",)
+        ).fetchone()
+
 def download_video(video_id: str) -> None:
     url = f"https://www.youtube.com/watch?v={video_id}"
     ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
@@ -302,6 +344,7 @@ def download_video(video_id: str) -> None:
         "verbose": True,
         "match_filter": match_filter,
         "break_on_reject": True,
+        "cookiesfrombrowser": ("firefox",),
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
@@ -473,6 +516,20 @@ def submit_post():
 @app.route("/submit", methods=["GET"])
 def submit():
     return render_template("submit.jinja")
+
+@app.route("/search", methods=["GET"])
+def search():
+    query = request.args.get("query")
+    if not query:
+        return redirect(url_for("segments"))
+    channel_match = search_channels(query)
+    if channel_match is not None:
+        return redirect(url_for("segments", channel=channel_match))
+    video_match = search_titles(query)
+    if video_match is not None:
+        return redirect(url_for("segments", title=video_match))
+    return redirect(url_for("segments"))
+
 
 def utility_processor() -> dict[str, Callable[..., str]]:
     def patch_query(

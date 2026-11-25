@@ -14,6 +14,14 @@
               <div id="main-video"></div>
             </div>
           </div>
+          <div class="my-5">
+            {% if request.args.get('channel') != None and segments %}
+              Channel: {{segments[0][2]}} <a class="badge text-bg-secondary" href={{ url_for('segments', title=request.args.get('title')) }}>x</a>
+            {% endif %}
+            {% if request.args.get('title') != None %}
+              Title: {{request.args.get('title')}} <a class="badge text-bg-secondary" href={{ url_for('segments', channel=request.args.get('channel')) }}>x</a>
+            {% endif %}
+          </div>
           <table class="table">
             <thead>
               <tr>
