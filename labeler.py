@@ -150,15 +150,18 @@ def read_music_spans(path: Path) -> list[tuple[float, float]]:
 
 async def label_audio(audio: bytes):
     async with sem:
-        lyrics = await transcribe(audio)
-        # add a single retry chance
-        if lyrics == '':
+        try:
             lyrics = await transcribe(audio)
-        # oai_song, gemini_song = await asyncio.gather(identify_lyrics_oai(lyrics), identify_lyrics(lyrics))
-        # if oai_song != gemini_song:
-        #    print(f"oai/gemini disagreement. oai: {oai_song}, gemini: {gemini_song}, lyrics: {lyrics}")
-        # return oai_song
-        return await identify_lyrics_oai(lyrics)
+            # add a single retry chance
+            if lyrics == '':
+                lyrics = await transcribe(audio)
+            # oai_song, gemini_song = await asyncio.gather(identify_lyrics_oai(lyrics), identify_lyrics(lyrics))
+            # if oai_song != gemini_song:
+            #    print(f"oai/gemini disagreement. oai: {oai_song}, gemini: {gemini_song}, lyrics: {lyrics}")
+            # return oai_song
+            return await identify_lyrics_oai(lyrics)
+        except Exception as e:
+            return str(e)
 
 async def label(audios: list[bytes]):
     result_awaitables: list[Awaitable[str]] = [
