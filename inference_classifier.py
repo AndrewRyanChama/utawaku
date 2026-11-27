@@ -4,26 +4,16 @@ import torch
 import torch.nn.functional as F
 import torchaudio
 import torchaudio.functional as audio_functional
+from torchcodec.decoders import AudioDecoder
 from transformers import AutoModel, PreTrainedModel
 
 EPSILON = 1e-12
 MUSIC_LABEL = "music"
 
-def load_audio(path: Path, sample_rate: int) -> torch.Tensor:
-    samples, source_rate = torchaudio.load(path)
-    waveform = samples.mean(dim=0)
 
-    if not waveform.numel():
-        raise ValueError(f"{path} contains no audio samples")
-
-    if source_rate != sample_rate:
-        waveform = audio_functional.resample(
-            waveform.unsqueeze(0),
-            source_rate,
-            sample_rate,
-        ).squeeze(0)
-
-    return waveform.contiguous()
+def load_audio(path: Path, sample_rate: int, device: torch.device) -> torch.Tensor:
+    decoder = AudioDecoder(path, sample_rate=sample_rate, num_channels=1)
+    return decoder.get_all_samples().data.squeeze(0)
 
 
 def normalize_to_unit_peak(waveform: torch.Tensor) -> torch.Tensor:
@@ -39,6 +29,7 @@ def pad_to_complete_windows(
 ) -> torch.Tensor:
     padding = (-waveform.numel()) % window_samples
     return F.pad(waveform, (0, padding))
+
 
 def predict(
     model: torch.nn.Module,
@@ -63,6 +54,39 @@ def predict(
     return padded, predictions, probabilities
 
 
+def predict_chunked(
+    model: torch.nn.Module,
+    waveform: torch.Tensor,
+    window_samples: int,
+    chunk_steps: int = 16384,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    normalized = normalize_to_unit_peak(waveform)
+    padded = pad_to_complete_windows(normalized, window_samples)
+
+    total_steps = padded.numel() // window_samples
+    context = 2 + (model.config.kernel_size // 2) * sum(model.config.tcn_dilations)
+
+    probability_parts = []
+    with torch.inference_mode():
+        for start in range(0, total_steps, chunk_steps):
+            print("doing a chunk")
+            stop = min(start + chunk_steps, total_steps)
+
+            # Read neighboring audio wherever it exists in the padded recording.
+            read_start = max(0, start - context)
+            read_stop = min(total_steps, stop + context)
+            audio = padded[read_start * window_samples : read_stop * window_samples]
+
+            output = model(input_values=audio.unsqueeze(0).to(model.device))
+
+            kept_logits = output.logits[0, start - read_start : stop - read_start]
+            probability_parts.append(kept_logits.softmax(dim=-1).cpu())
+
+    probabilities = torch.cat(probability_parts, dim=0)
+    predictions = probabilities.argmax(dim=-1)
+    return padded, predictions, probabilities
+
+
 class Classifier:
     def __init__(self, model: str, device: str):
         self.model: PreTrainedModel = AutoModel.from_pretrained(
@@ -80,8 +104,10 @@ class Classifier:
         ]
         self.music_id = self.label_names.index(MUSIC_LABEL)
 
-    def _predict(self, waveform: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        return predict(
+    def _predict(
+        self, waveform: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return predict_chunked(
             self.model,
             waveform,
             self.window_samples,
@@ -92,4 +118,4 @@ class Classifier:
         return predictions
 
     def load_audio(self, audio: Path) -> torch.Tensor:
-        return load_audio(audio, self.sample_rate)
+        return load_audio(audio, self.sample_rate, self.model.device)
