@@ -331,7 +331,7 @@ def download_video(video_id: str) -> None:
     release_timestamp: int = 0
 
     existing_video = get_video(video_id)
-    if existing_video is None or existing_video[3] == 0:
+    if existing_video is None or existing_video[3] != 1:
 
         def match_filter(info, *, incomplete=False):
             if incomplete:
