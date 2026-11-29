@@ -10,7 +10,7 @@ from typing import Any, Callable, Optional, ParamSpec, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
 import av
-from flask import Flask, render_template, request, redirect, url_for, abort
+from flask import Flask, render_template, request, redirect, send_file, url_for, abort
 from flask.typing import ResponseReturnValue
 from werkzeug.datastructures import WWWAuthenticate
 
@@ -107,6 +107,9 @@ def require_admin_basic_auth(
         return view(*args, **kwargs)
 
     return authenticated_view
+
+
+# DB Helpers
 
 
 def get_video(id: str) -> Optional[tuple[str, int, str, int]]:
@@ -216,11 +219,11 @@ def insert_segments(
         )
 
 
-def get_video_segments(video_id: str) -> list[tuple[float, float, str, str]]:
+def get_video_segments(video_id: str) -> list[tuple[float, float, str, str, int]]:
     with sqlite3.connect(DATABASE_PATH) as con:
         return con.execute(
             """
-            SELECT start_seconds, end_seconds, title, artist
+            SELECT start_seconds, end_seconds, title, artist, id
             FROM video_segments
             WHERE video_id = ?
             ORDER BY start_seconds ASC
@@ -273,7 +276,7 @@ def get_segments(
         with sqlite3.connect(DATABASE_PATH) as con:
             # QUERY PLAN: scan videos by timestamp then pull tracks
             return con.execute(
-                f"""
+                """
                 SELECT video_segments.title, videos.title, channels.name, videos.timestamp, channels.id, videos.id, video_segments.start_seconds
                 FROM video_segments
                 JOIN videos ON video_segments.video_id = videos.id
@@ -282,6 +285,18 @@ def get_segments(
                 """,
                 condition_values,
             ).fetchall()
+
+
+def get_segment(id: str) -> tuple[str, float, float, str]:
+    with sqlite3.connect(DATABASE_PATH) as con:
+        return con.execute(
+            """
+            SELECT video_id, start_seconds, end_seconds, title
+            FROM video_segments
+            WHERE id = ?
+            """,
+            (id,),
+        ).fetchone()
 
 
 LIKE_ESCAPE = str.maketrans(
@@ -325,9 +340,16 @@ def search_titles(title: str) -> Optional[tuple[str]]:
         ).fetchone()
 
 
+# Helpers
+
+
+def audio_path(video_id: str):
+    return (Path("data") / "audio" / video_id).with_suffix(".m4a")
+
+
 def download_video(video_id: str) -> None:
     url = f"https://www.youtube.com/watch?v={video_id}"
-    ytdl_output_path = (Path("data") / "audio" / video_id).with_suffix(".m4a")
+    ytdl_output_path = audio_path(video_id)
     release_timestamp: int = 0
 
     existing_video = get_video(video_id)
@@ -446,6 +468,7 @@ def download_video(video_id: str) -> None:
                 packet.stream = out_stream
                 dst.mux(packet)
         # current_span == None -> NOP
+    src.close()
 
     labeled_segments = [
         (*item, label)
@@ -454,6 +477,9 @@ def download_video(video_id: str) -> None:
         )
     ]
     insert_segments(video_id, labeled_segments, release_timestamp)
+
+
+# Handlers
 
 
 @app.route("/video/<string:id>", methods=["GET"])
@@ -473,7 +499,7 @@ def video(id: str):
         return f"{int(minutes):02d}:{seconds:05.2f}"
 
     formatted_segments = (
-        (x[0], x[1], x[2], x[3], format_time(x[0]), format_time(x[1]))
+        (x[0], x[1], x[2], x[3], format_time(x[0]), format_time(x[1]), str(x[4]))
         for x in video_segments
     )
     return render_template(
@@ -483,7 +509,54 @@ def video(id: str):
         channel_name=video[2],
         video_id=id,
         segments=formatted_segments,
-        comment="\n".join(comment)
+        comment="\n".join(comment),
+    )
+
+
+@app.route("/track/<string:id>/download", methods=["GET"])
+@require_admin_basic_auth
+def download_segment(id: str):
+    segment = get_segment(id)
+    stream_audio_path = audio_path(segment[0])
+    start_seconds = segment[1]
+    end_seconds = segment[2]
+
+    src = av.open(stream_audio_path)
+    in_stream = src.streams.audio[0]
+
+    segment_start_dts: Optional[int] = None
+    buffer = io.BytesIO()
+    dst = av.open(buffer, "w", format="mp4")
+    out_stream = dst.add_stream_from_template(in_stream)
+
+    for packet in src.demux(in_stream):
+        if packet.dts is None or packet.pts is None:
+            continue
+
+        # Original input timestamp, before rebasing.
+        t = float(packet.pts * packet.time_base)
+
+        if t > end_seconds:
+            src.close()
+            dst.close()
+            break
+        if t >= start_seconds:
+            if segment_start_dts is None:
+                segment_start_dts = packet.dts
+
+            # middle of span, mux it
+            packet.dts -= segment_start_dts
+            packet.pts -= segment_start_dts
+
+            packet.stream = out_stream
+            dst.mux(packet)
+
+    buffer.seek(0)
+    return send_file(
+        buffer,
+        mimetype="audio/mp4",
+        as_attachment=True,
+        download_name=f"{segment[0]}_{id}_{segment[3]}.m4a",
     )
 
 
