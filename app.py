@@ -524,6 +524,8 @@ def download_segment(id: str):
     src = av.open(stream_audio_path)
     in_stream = src.streams.audio[0]
 
+    src.seek(int(start_seconds / in_stream.time_base), stream=in_stream)
+
     segment_start_dts: Optional[int] = None
     buffer = io.BytesIO()
     dst = av.open(buffer, "w", format="mp4")
