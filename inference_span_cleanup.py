@@ -6,7 +6,7 @@ import numpy as np
 EPSILON = 1e-12
 
 
-@dataclass(frozen=True)
+@dataclass
 class TimeSpan:
     start_seconds: float
     end_seconds: float

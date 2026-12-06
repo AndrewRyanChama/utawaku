@@ -476,7 +476,21 @@ def download_video(video_id: str) -> None:
             split_audio, label_sync([audio_bytes for _, audio_bytes in split_audio])
         )
     ]
-    insert_segments(video_id, labeled_segments, release_timestamp)
+    merged_segments: list[tuple[TimeSpan, bytes, str]] = []
+    if len(labeled_segments) > 0:
+        segment_iter = iter(labeled_segments)
+        previous = next(segment_iter)
+        for segment in segment_iter:
+            # are the segments very close together?
+            if segment[2] == previous[2] and segment[0].start_seconds <= previous[0].end_seconds + 60:
+                print(f"Combining adjacent segments: {previous[0]}, {segment[0]}")
+                previous[0].end_seconds = segment[0].end_seconds
+            else:
+                merged_segments.append(previous)
+                previous = segment
+        merged_segments.append(previous)
+
+    insert_segments(video_id, merged_segments, release_timestamp)
 
 
 # Handlers
