@@ -1,6 +1,7 @@
 import hmac
 import io
 import json
+import re
 import sqlite3
 import threading
 from functools import wraps
@@ -347,6 +348,11 @@ def audio_path(video_id: str):
     return (Path("data") / "audio" / video_id).with_suffix(".m4a")
 
 
+def validate_video_id(video_id: str):
+    if re.fullmatch(r"[a-zA-Z0-9_-]{11}", video_id) is None:
+        abort(400, "that's not a real video id")
+
+
 def download_video(video_id: str) -> None:
     url = f"https://www.youtube.com/watch?v={video_id}"
     ytdl_output_path = audio_path(video_id)
@@ -482,7 +488,10 @@ def download_video(video_id: str) -> None:
         previous = next(segment_iter)
         for segment in segment_iter:
             # are the segments very close together?
-            if segment[2] == previous[2] and segment[0].start_seconds <= previous[0].end_seconds + 60:
+            if (
+                segment[2] == previous[2]
+                and segment[0].start_seconds <= previous[0].end_seconds + 60
+            ):
                 print(f"Combining adjacent segments: {previous[0]}, {segment[0]}")
                 previous[0].end_seconds = segment[0].end_seconds
             else:
@@ -503,7 +512,7 @@ def video(id: str):
         return "404", 404
     video_segments = get_video_segments(id)
 
-    comment: list[str] = []
+    comment: list[str] = ["Set List\n"]
     for segment in video_segments:
         formatted_timestamp = time.strftime("%H:%M:%S", time.gmtime(segment[0]))
         comment.append(f"{formatted_timestamp} {segment[2]}")
@@ -524,6 +533,17 @@ def video(id: str):
         video_id=id,
         segments=formatted_segments,
         comment="\n".join(comment),
+    )
+
+
+@app.route("/video/<string:id>/download", methods=["GET"])
+@require_admin_basic_auth
+def video_download(id: str):
+    validate_video_id(id)
+    return send_file(
+        audio_path(id),
+        as_attachment=True,
+        download_name=f"{id}.m4a",
     )
 
 
@@ -617,9 +637,7 @@ def submit_post():
         if "v" not in parsed_query:
             return "wtf invalid"
         video_id = parsed_query["v"][0]
-    if len(video_id) != 11:
-        return "wtf invalid"
-    # TODO: sanitize characters in id maybe??
+    validate_video_id(video_id)
     insert_video(video_id)
     threading.Thread(target=download_video, args=(video_id,), daemon=True).start()
     return redirect(url_for("video", id=video_id))
